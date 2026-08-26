@@ -2,8 +2,12 @@
 // @name        Slack: Org Protocol Capture
 // @namespace   Violentmonkey Scripts
 // @match       https://app.slack.com/client/*
-// @grant       none
-// @version     2.0.0-beta.1
+// @grant       GM_getValue
+// @grant       GM_setValue
+// @grant       GM_deleteValue
+// @grant       GM_registerMenuCommand
+// @grant       unsafeWindow
+// @version     2.0.0-beta.2
 // @author      srijan
 // @supportURL  https://github.com/srijan/slack_org_protocol_capture
 // @description Add a button to send a slack message to org-protocol
@@ -13,14 +17,68 @@
 
 var observing = false;
 
+// Settings live in the userscript manager's own storage rather than in this
+// file, so editing them does not fork the script and they survive an update.
+// Set them from the Violentmonkey/Tampermonkey popup menu.
+const SETTINGS = {
+  template: {
+    key: "template",
+    label: "org-protocol template key",
+    // Empty means send no template parameter at all, leaving Emacs to fall
+    // back on org-protocol-default-template-key.
+    fallback: "",
+    prompt: 'Template key to capture with, e.g. "p". Leave empty to use org-protocol-default-template-key.',
+  },
+  bodyFormat: {
+    key: "bodyFormat",
+    label: "capture body format",
+    fallback: "{sender}: {message}",
+    prompt: "Format of the captured body. Placeholders: {sender}, {message}, {link}.",
+  },
+};
+
+function getSetting(setting) {
+  // typeof, so the script still runs if it is loaded without its grants.
+  if (typeof GM_getValue !== "function") {
+    return setting.fallback;
+  }
+  const stored = GM_getValue(setting.key);
+  return stored === undefined ? setting.fallback : stored;
+}
+
+function registerSettingsMenu() {
+  if (typeof GM_registerMenuCommand !== "function") {
+    return;
+  }
+  for (const setting of Object.values(SETTINGS)) {
+    GM_registerMenuCommand("Set " + setting.label + "…", () => {
+      const answer = prompt(setting.prompt, getSetting(setting));
+      if (answer === null) {
+        return;
+      }
+      // Storing the fallback would pin today's default in place, so clear the
+      // value instead and let the script keep deciding.
+      if (answer === setting.fallback) {
+        GM_deleteValue(setting.key);
+      } else {
+        GM_setValue(setting.key, answer);
+      }
+    });
+  }
+}
+registerSettingsMenu();
+
 // Function to open URIs in either a web browser or in Slack Desktop.
 function crossPlatformOpen(uri) {
+    // Declaring any grant turns the sandbox on, which hides Slack's page
+    // globals, so go through unsafeWindow to reach isDesktop where the manager
+    // offers it. The typeof guards keep a missing global from throwing:
+    // that is what made the button silently inert in Firefox before v1.2.
+    const pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // If we're in an electron environment, use open();
-    // Guard with typeof: Firefox userscript sandboxes don't expose Slack's
-    // isDesktop page global, and a bare reference throws ReferenceError.
-    if (typeof isDesktop === 'function' && isDesktop()) {
+    if (typeof pageWindow.isDesktop === 'function' && pageWindow.isDesktop()) {
         console.log("[SLACK-ORG-PROTOCOL] Detected Slack desktop, opening with open");
-        open(uri);
+        pageWindow.open(uri);
     } else if (location && typeof location.href != 'undefined') {
         console.log("[SLACK-ORG-PROTOCOL] Opening with location.href");
         location.href = uri;
@@ -106,8 +164,20 @@ function createCaptureURI(sender, message, link) {
   // new style
   const encoded_url = encodeURIComponent(link);
   const escaped_title = escapeIt(link);
-  const escaped_message = escapeIt(sender + ": " + message);
-  return "org-protocol://capture?url=" + encoded_url + "&title=" + escaped_title + "&body=" + escaped_message;
+  const escaped_message = escapeIt(fillPlaceholders(getSetting(SETTINGS.bodyFormat), {
+    sender: sender,
+    message: message,
+    link: link,
+  }));
+  const template = getSetting(SETTINGS.template);
+  const template_param = template ? "template=" + escapeIt(template) + "&" : "";
+  return "org-protocol://capture?" + template_param + "url=" + encoded_url + "&title=" + escaped_title + "&body=" + escaped_message;
+}
+
+// Replacing with a function rather than a string keeps $& and friends in a
+// captured message from being read as replacement patterns.
+function fillPlaceholders(format, values) {
+  return format.replace(/\{(sender|message|link)\}/g, (_match, name) => values[name]);
 }
 
 // From https://github.com/sprig/org-capture-extension/blob/3911377933619a24562730dc8b353424f8809d9e/capture.js#L87
