@@ -8,7 +8,10 @@ More details in the blog post: https://srijan.ch/capturing-slack-messages-direct
 
 # Changelog
 
-## v1.3
+## v2.0 (unreleased)
+
+Pre-release builds carry a `2.0.0-beta.N` version, bumped on each change so
+installed copies still auto-update; `2.0.0` goes on the release commit.
 
 Keep hyperlinks in the captured message. `innerText` dropped every `<a>` href,
 so a message like "please complete this survey" arrived in org with the link
