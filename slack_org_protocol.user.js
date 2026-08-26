@@ -7,7 +7,7 @@
 // @grant       GM_deleteValue
 // @grant       GM_registerMenuCommand
 // @grant       unsafeWindow
-// @version     2.0.0-beta.3
+// @version     2.0.0-beta.4
 // @author      srijan
 // @supportURL  https://github.com/srijan/slack_org_protocol_capture
 // @description Add a button to send a slack message to org-protocol
@@ -320,13 +320,7 @@ function makeOrgLink(url, description) {
 
 // Find the slack workspace element and add a hover event listener to start observing
 async function init() {
-  const slackWorkspace = await getElement("div.p-client_workspace__layout");
-
-  if (slackWorkspace) {
-    observeMutations(slackWorkspace);
-  } else {
-    console.error("couldnt find element");
-  }
+  observeMutations(await getElement("div.p-client_workspace__layout"));
 }
 init();
 
@@ -336,7 +330,7 @@ function isButtonPresent() {
 
 // helper menthod: get element whenever it becomes available
 function getElement(selector) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     // Check if the element already exists
     const element = document.querySelector(selector);
     if (element) {
@@ -344,29 +338,25 @@ function getElement(selector) {
       return;
     }
 
+    // Say something if this takes absurdly long, but keep waiting: giving up
+    // leaves the script inert with nothing to bring it back.
+    const complain = setTimeout(() => {
+      console.warn("[SLACK-ORG-PROTOCOL] still waiting for " + selector);
+    }, 30000);
+
     // Create a MutationObserver to listen for changes in the DOM
     const observer = new MutationObserver((mutations, observer) => {
       // Check for the element again within each mutation
       const element = document.querySelector(selector);
       if (element) {
         observer.disconnect(); // Stop observing
+        clearTimeout(complain);
         resolve(element);
       }
     });
 
     // Start observing the document body for child list changes
     observer.observe(document.body, { childList: true, subtree: true });
-
-    // Set a timeout to reject the promise if the element isn't found within 30 seconds
-    const timeoutId = setTimeout(() => {
-      observer.disconnect(); // Ensure to disconnect the observer to prevent memory leaks
-      resolve(null); // Resolve with null instead of rejecting to indicate the timeout without throwing an error
-    }, 30000); // 30 seconds
-
-    // Ensure that if the element is found and the observer is disconnected, we also clear the timeout
-    observer.takeRecords().forEach((record) => {
-      clearTimeout(timeoutId);
-    });
   });
 }
 
