@@ -8,6 +8,33 @@ More details in the blog post: https://srijan.ch/capturing-slack-messages-direct
 
 # Changelog
 
+## v2.0 (unreleased)
+
+Pre-release builds carry a `2.0.0-beta.N` version, bumped on each change so
+installed copies still auto-update; `2.0.0` goes on the release commit.
+
+Keep hyperlinks in the captured message. `innerText` dropped every `<a>` href,
+so a message like "please complete this survey" arrived in org with the link
+gone. Links are now rewritten as org-mode `[[url][text]]`, with square brackets
+percent-encoded in the URL and swapped for curly braces in the description so
+the link syntax stays valid.
+
+Capture the message types the old selectors could not reach:
+
+- The sender came from a hidden accessibility span that Slack only renders for
+  the occasional message, so on most messages the click threw and did nothing.
+  It now reads `message_sender_name`, which every message has. As a side
+  effect the captured line no longer starts with a doubled `::`.
+- Block Kit messages (bots and apps) have no `p-rich_text_section`, and a
+  multi-block message has several of them, so bot posts were uncapturable and
+  long messages were truncated to their first block. The message body now
+  comes from `message-text`.
+- Attached photos, videos and documents live outside the message text and were
+  dropped. Each file is now appended as an org link to its `files.slack.com`
+  URL.
+- Deleted-message tombstones have no permalink; the button is now a no-op on
+  them instead of throwing.
+
 ## v1.2
 
 Fix silent failure in Firefox: guard the `isDesktop` check with `typeof` so the
