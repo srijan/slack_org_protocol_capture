@@ -7,7 +7,7 @@
 // @grant       GM_deleteValue
 // @grant       GM_registerMenuCommand
 // @grant       unsafeWindow
-// @version     2.0.0-beta.2
+// @version     2.0.0-beta.3
 // @author      srijan
 // @supportURL  https://github.com/srijan/slack_org_protocol_capture
 // @description Add a button to send a slack message to org-protocol
@@ -90,14 +90,9 @@ function crossPlatformOpen(uri) {
     }
 };
 
-// Function to create and insert the button
-function insertButton() {
-  // Check if the button already exists to avoid duplicates
-  if (isButtonPresent()) {
-    console.debug("btn already present so skipping");
-    return;
-  }
-
+// Build a capture button. getDetails is called at click time and returns
+// [sender, message, link], or null when there is nothing to capture.
+function makeCaptureButton(getDetails) {
   // Create the new button element
   const newButton = document.createElement("button");
 
@@ -126,9 +121,12 @@ function insertButton() {
     </svg>`;
 
   // Set the onClick behavior
-  newButton.onclick = async () => {
+  newButton.onclick = async (event) => {
+    // Today's saved-for-later rows are themselves clickable, and opening the
+    // message is not what the button is for.
+    event.stopPropagation();
 
-    const details = getCurrentMessageDetails();
+    const details = getDetails();
     if (!details) {
       console.debug("[SLACK-ORG-PROTOCOL] nothing to capture here");
       return;
@@ -143,10 +141,21 @@ function insertButton() {
     crossPlatformOpen(captureURI);
 
     // TODO: Set fillColor to #1c97cc
-    for (let path of event.target.getElementsByTagName('path')) {
+    for (let path of newButton.getElementsByTagName('path')) {
       path.setAttribute('fill', '#1c97cc');
     }
   };
+
+  return newButton;
+}
+
+// Function to create and insert the button
+function insertButton() {
+  // Check if the button already exists to avoid duplicates
+  if (isButtonPresent()) {
+    console.debug("btn already present so skipping");
+    return;
+  }
 
   // Find the "start_thread" button
   const laterButton = document.querySelector(
@@ -155,6 +164,7 @@ function insertButton() {
 
   // Insert the new button before the "start_thread" button
   if (laterButton) {
+    const newButton = makeCaptureButton(getCurrentMessageDetails);
     laterButton.parentNode.insertBefore(newButton, laterButton);
     console.debug("btn added");
   }
@@ -205,6 +215,7 @@ function debounce(func, wait) {
 function observeMutations(targetNode) {
   // console.debug("observeMutations");
   const debouncedInsertButton = debounce(insertButton, 50); // 200ms debounce
+  const debouncedInsertTodayButtons = debounce(insertTodayButtons, 50);
 
   // Create a mutation observer
   const observer = new MutationObserver((mutationsList) => {
@@ -216,6 +227,7 @@ function observeMutations(targetNode) {
         ) {
           debouncedInsertButton();
         }
+        debouncedInsertTodayButtons();
       }
     }
   });
@@ -305,6 +317,147 @@ function extractTextWithOrgLinks(el) {
   return result;
 }
 
+// --- Today page -------------------------------------------------------------
+//
+// The message list keeps a single hover toolbar that moves between messages,
+// which is why the code above can get away with one button and a lookup for
+// whatever is hovered. Today's cards render a toolbar per row instead, so each
+// row gets its own button, bound to its own row.
+
+const TODAY_KINDS = [
+  {
+    name: "later",
+    // Saved-for-later rows hold no permalink anywhere in the DOM, but their id
+    // carries what one is made of: later-C04BH2GBQAW-1787681357.176889.
+    matches: (item) => /^later-/.test(item.id),
+    actions: ".p-saved_item__actions",
+    // Only the truncated preview Slack shows is available here; the permalink
+    // is the point of capturing one of these.
+    body: '[data-qa="activity-item-message"]',
+    link: (item) => laterPermalink(item.id),
+  },
+  {
+    name: "highlight",
+    // A highlight is a summary rather than a message: no sender, no timestamp
+    // of its own. The citation chips in the summary link the messages it was
+    // drawn from, and the first of those is the closest thing to a source.
+    matches: (item) => !!item.querySelector('[data-qa="actions-bar"]'),
+    actions: '[data-qa="actions-bar"] [role="toolbar"]',
+    body: '[data-qa="block-kit-renderer"]',
+    link: (item) => {
+      const cite = item.querySelector('a[href*="/archives/"]');
+      return cite ? cite.href : null;
+    },
+  },
+  {
+    name: "todo",
+    // AI-suggested to-dos are Block Kit, so they have no message-text wrapper,
+    // but they do carry the sender and permalink of the message behind them.
+    matches: (item) => !!item.querySelector("a.c-timestamp"),
+    actions: '[class*="actions__"]',
+    body: '[data-qa="block-kit-renderer"]',
+    link: (item) => item.querySelector("a.c-timestamp").href,
+  },
+];
+
+function todayKindOf(item) {
+  // Cards nest a wrapper row around their heading row; only capture leaves.
+  if (item.querySelector('[role="listitem"]')) {
+    return null;
+  }
+  return TODAY_KINDS.find((kind) => kind.matches(item)) || null;
+}
+
+// Anything that might carry one of the toolbars above. This runs on every
+// mutation Slack makes, so it starts from the handful of toolbars rather than
+// from every listitem on the page.
+const TODAY_TOOLBAR_HINTS =
+  '[id^="later-"], [data-qa="actions-bar"], [class*="actions__"]';
+
+function insertTodayButtons() {
+  // Cheap, and the one chance to learn the workspace host from a page that
+  // happens to show a permalink — the Later rows that need it show none.
+  archivesHost();
+
+  const items = new Set();
+  for (const hint of document.querySelectorAll(TODAY_TOOLBAR_HINTS)) {
+    const item = hint.closest('[role="listitem"]');
+    if (item) {
+      items.add(item);
+    }
+  }
+  for (const item of items) {
+    const kind = todayKindOf(item);
+    if (!kind || item.querySelector("button.custom-org-capture-button")) {
+      continue;
+    }
+    // A to-do's toolbar only exists while the row is hovered, so this runs off
+    // the same mutation observer as the message button rather than at load.
+    const actions =
+      item.querySelector(kind.actions) || item.querySelector('[role="toolbar"]');
+    // No permalink to point at, so there is nothing a button could do here.
+    if (!actions || !kind.link(item)) {
+      continue;
+    }
+    const newButton = makeCaptureButton(() => todayDetails(item, kind));
+    // Each card sizes its own toolbar buttons, so borrow a neighbour's classes
+    // rather than guessing which size modifier this one uses.
+    const sibling = actions.querySelector("button");
+    if (sibling) {
+      newButton.className = sibling.className + " custom-org-capture-button";
+    }
+    actions.insertBefore(newButton, actions.firstChild);
+    console.debug("[SLACK-ORG-PROTOCOL] today btn added (" + kind.name + ")");
+  }
+}
+
+function todayDetails(item, kind) {
+  const link = kind.link(item);
+  if (!link) {
+    return null;
+  }
+  const senderEl = item.querySelector('[data-qa="message_sender_name"]');
+  const sender = senderEl ? senderEl.innerText.trim().replace(/:$/, "") : "";
+  const bodyEl = item.querySelector(kind.body);
+  return [sender, bodyEl ? extractTextWithOrgLinks(bodyEl) : "", link];
+}
+
+function laterPermalink(id) {
+  const parts = /^later-(.+)-(\d+)\.(\d+)$/.exec(id);
+  const host = archivesHost();
+  if (!parts || !host) {
+    return null;
+  }
+  return host + "/archives/" + parts[1] + "/p" + parts[2] + parts[3];
+}
+
+let archivesHostCache = null;
+
+// Permalinks live on the workspace host, not on app.slack.com, and nothing on
+// the Today page states which that is. Read it off whichever permalink the
+// page happens to be showing and remember it, so a Today page with none of its
+// own still has one to build with.
+function archivesHost() {
+  if (!archivesHostCache && typeof GM_getValue === "function") {
+    archivesHostCache = GM_getValue("archivesHost") || null;
+  }
+  const anchor = document.querySelector('a[href*=".slack.com/archives/"]');
+  if (anchor) {
+    try {
+      const origin = new URL(anchor.href).origin;
+      if (origin !== archivesHostCache) {
+        archivesHostCache = origin;
+        if (typeof GM_setValue === "function") {
+          GM_setValue("archivesHost", origin);
+        }
+      }
+    } catch (e) {
+      // Keep whatever we already had.
+    }
+  }
+  return archivesHostCache;
+}
+
 function makeOrgLink(url, description) {
   // Square brackets terminate an org link, so a URL containing them has to be
   // percent-encoded (Chrome leaves [ and ] intact in a.href), and a
@@ -321,6 +474,7 @@ async function init() {
 
   if (slackWorkspace) {
     observeMutations(slackWorkspace);
+    insertTodayButtons();
   } else {
     console.error("couldnt find element");
   }
@@ -328,7 +482,10 @@ async function init() {
 init();
 
 function isButtonPresent() {
-  return document.querySelector("button.custom-org-capture-button");
+  // Scoped to the message toolbar: the Today page has capture buttons of its
+  // own, and an unscoped lookup would let one of those stand in for this one.
+  const container = getMessageActionsContainer();
+  return !!(container && container.querySelector("button.custom-org-capture-button"));
 }
 
 // helper menthod: get element whenever it becomes available

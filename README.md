@@ -35,6 +35,20 @@ back to its default clears it again.
 Pre-release builds carry a `2.0.0-beta.N` version, bumped on each change so
 installed copies still auto-update; `2.0.0` goes on the release commit.
 
+Capture from the Today page as well as the message list. Rows in To-dos (both
+the AI suggested and the Later tab) and in Highlights get the same button in
+their hover toolbar:
+
+- An AI-suggested to-do captures the sender, the to-do text and a permalink to
+  the message it came from.
+- A Later row captures the preview Slack shows, which is truncated — the
+  permalink is the point of capturing one. The row holds no permalink anywhere
+  in the DOM, so it is rebuilt from the channel and timestamp in the row's id,
+  against the workspace host remembered from any permalink seen earlier.
+- A highlight is a summary rather than a message, so it has no sender of its
+  own; it captures the summary text and links out through the first of the
+  citation chips it was drawn from.
+
 Add a configurable org-protocol template key and body format, stored by the
 userscript manager and set from its popup menu — see [Configuration](#configuration).
 Declaring grants for that storage turns the sandbox on, so the Slack Desktop
