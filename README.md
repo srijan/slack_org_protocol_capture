@@ -8,6 +8,12 @@ More details in the blog post: https://srijan.ch/capturing-slack-messages-direct
 
 # Changelog
 
+## v1.2
+
+Fix silent failure in Firefox: guard the `isDesktop` check with `typeof` so the
+click handler no longer throws ReferenceError when the userscript sandbox hides
+Slack's page globals.
+
 ## v1.1
 
 Support running inside Slack Desktop app.

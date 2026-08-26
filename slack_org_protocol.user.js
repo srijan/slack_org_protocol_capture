@@ -3,7 +3,7 @@
 // @namespace   Violentmonkey Scripts
 // @match       https://app.slack.com/client/*
 // @grant       none
-// @version     1.1
+// @version     1.2
 // @author      srijan
 // @supportURL  https://github.com/srijan/slack_org_protocol_capture
 // @description Add a button to send a slack message to org-protocol
@@ -16,7 +16,9 @@ var observing = false;
 // Function to open URIs in either a web browser or in Slack Desktop.
 function crossPlatformOpen(uri) {
     // If we're in an electron environment, use open();
-    if (isDesktop && isDesktop()) {
+    // Guard with typeof: Firefox userscript sandboxes don't expose Slack's
+    // isDesktop page global, and a bare reference throws ReferenceError.
+    if (typeof isDesktop === 'function' && isDesktop()) {
         console.log("[SLACK-ORG-PROTOCOL] Detected Slack desktop, opening with open");
         open(uri);
     } else if (location && typeof location.href != 'undefined') {
