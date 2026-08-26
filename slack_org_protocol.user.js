@@ -3,7 +3,7 @@
 // @namespace   Violentmonkey Scripts
 // @match       https://app.slack.com/client/*
 // @grant       none
-// @version     1.2
+// @version     1.3
 // @author      srijan
 // @supportURL  https://github.com/srijan/slack_org_protocol_capture
 // @description Add a button to send a slack message to org-protocol
@@ -70,7 +70,12 @@ function insertButton() {
   // Set the onClick behavior
   newButton.onclick = async () => {
 
-    const [sender, message, link] = getCurrentMessageDetails();
+    const details = getCurrentMessageDetails();
+    if (!details) {
+      console.debug("[SLACK-ORG-PROTOCOL] nothing to capture here");
+      return;
+    }
+    const [sender, message, link] = details;
     console.debug(sender);
     console.debug(message);
     console.debug(link);
@@ -163,16 +168,81 @@ function getMessageActionsContainer() {
 }
 
 function getCurrentMessageDetails() {
-  const sender = document.querySelector(
-    'div.c-message_kit__hover--hovered span[data-qa$="-sender"]'
-  ).innerText;
-  const message = document.querySelector(
-    'div.c-message_kit__hover--hovered div.p-rich_text_section'
-  ).innerText;
-  const link = document.querySelector(
-    'div.c-message_kit__hover--hovered a.c-timestamp'
-  ).href;
-  return [sender, message, link];
+  const hovered = document.querySelector("div.c-message_kit__hover--hovered");
+
+  // A deleted message leaves a tombstone with no permalink behind it, and
+  // nothing worth capturing.
+  const timestamp = hovered && hovered.querySelector("a.c-timestamp");
+  if (!timestamp) {
+    return null;
+  }
+
+  // message_sender_name is on every message. The -sender span is a hidden
+  // a11y label Slack only renders for the odd message (a permalink target,
+  // say), so on its own it makes the button a no-op nearly everywhere.
+  const senderEl =
+    hovered.querySelector('[data-qa="message_sender_name"]') ||
+    hovered.querySelector('span[data-qa$="-sender"]');
+  // Trailing colon comes from the a11y label ("Sender:"), and createCaptureURI
+  // adds its own.
+  const sender = senderEl ? senderEl.innerText.trim().replace(/:$/, "") : "";
+
+  // Block Kit messages (bots, apps) have no p-rich_text_section at all, and a
+  // message built from several blocks has more than one — message-text wraps
+  // the lot.
+  const messageEl =
+    hovered.querySelector('[data-qa="message-text"]') ||
+    hovered.querySelector("div.p-rich_text_section");
+  const parts = messageEl ? [extractTextWithOrgLinks(messageEl)] : [];
+
+  // Attached files live outside the message text, so they are invisible to the
+  // extraction above. Add one org link per file.
+  parts.push(...extractFileLinks(hovered));
+
+  return [sender, parts.join("\n"), timestamp.href];
+}
+
+// Photos, videos and documents render as a file block holding the file name
+// and a link to it on files.slack.com.
+function extractFileLinks(hovered) {
+  return [...hovered.querySelectorAll('[data-qa="message_kit_files"]')].flatMap(
+    (block) =>
+      [...block.querySelectorAll('[data-qa="file_name"]')].map((nameEl) => {
+        const anchor =
+          nameEl.closest("a[href]") ||
+          block.querySelector('a[href*="files.slack.com"], a[href*="/files/"]');
+        const name = nameEl.innerText.trim();
+        return anchor ? makeOrgLink(anchor.href, name) : name;
+      })
+  );
+}
+
+// innerText drops <a> hrefs, losing every hyperlink in the message. Rewrite
+// links as org-mode [[url][text]] in a clone, then read innerText from the
+// clone while it's attached off-screen (a detached node's innerText falls
+// back to textContent and loses line breaks).
+function extractTextWithOrgLinks(el) {
+  const clone = el.cloneNode(true);
+  for (const a of clone.querySelectorAll("a[href]")) {
+    a.replaceWith(document.createTextNode(makeOrgLink(a.href, a.innerText)));
+  }
+  const holder = document.createElement("div");
+  holder.style.cssText = "position:absolute;left:-99999px;top:0;";
+  holder.appendChild(clone);
+  document.body.appendChild(holder);
+  const result = holder.innerText;
+  holder.remove();
+  return result;
+}
+
+function makeOrgLink(url, description) {
+  // Square brackets terminate an org link, so a URL containing them has to be
+  // percent-encoded (Chrome leaves [ and ] intact in a.href), and a
+  // description containing them gets curly braces instead, the way org-mode's
+  // own link tooling does.
+  const href = url.replace(/\[/g, "%5B").replace(/\]/g, "%5D");
+  const text = (description || "").trim().replace(/\[/g, "{").replace(/\]/g, "}");
+  return text && text !== href ? "[[" + href + "][" + text + "]]" : "[[" + href + "]]";
 }
 
 // Find the slack workspace element and add a hover event listener to start observing
