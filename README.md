@@ -6,12 +6,39 @@ More details in the blog post: https://srijan.ch/capturing-slack-messages-direct
 
 ![Screenshot showing the capture button in the popup menu for a slack message](screenshot1.png)
 
+# Configuration
+
+Both settings live in the userscript manager's own storage, so you configure
+them without editing the script and they survive an update. Open the
+Violentmonkey (or Tampermonkey) popup on a Slack tab and pick the command:
+
+| Command | Sets | Default |
+|---------|------|---------|
+| Set org-protocol template key… | The `template` parameter sent to org-protocol, e.g. `p` | empty — Emacs falls back on `org-protocol-default-template-key` |
+| Set capture body format… | Layout of the captured body | `{sender}: {message}` |
+
+The body format understands `{sender}`, `{message}` and `{link}`, so
+
+```
+{message}
+
+From {sender} at {link}
+```
+
+captures the message first and the attribution underneath. Setting a value
+back to its default clears it again.
+
 # Changelog
 
 ## v2.0 (unreleased)
 
 Pre-release builds carry a `2.0.0-beta.N` version, bumped on each change so
 installed copies still auto-update; `2.0.0` goes on the release commit.
+
+Add a configurable org-protocol template key and body format, stored by the
+userscript manager and set from its popup menu — see [Configuration](#configuration).
+Declaring grants for that storage turns the sandbox on, so the Slack Desktop
+check now reaches `isDesktop` through `unsafeWindow`.
 
 Keep hyperlinks in the captured message. `innerText` dropped every `<a>` href,
 so a message like "please complete this survey" arrived in org with the link
