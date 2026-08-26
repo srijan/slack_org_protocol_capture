@@ -7,7 +7,7 @@
 // @grant       GM_deleteValue
 // @grant       GM_registerMenuCommand
 // @grant       unsafeWindow
-// @version     2.0.0-beta.2
+// @version     2.0.0-beta.3
 // @author      srijan
 // @supportURL  https://github.com/srijan/slack_org_protocol_capture
 // @description Add a button to send a slack message to org-protocol
@@ -143,7 +143,10 @@ function insertButton() {
     crossPlatformOpen(captureURI);
 
     // TODO: Set fillColor to #1c97cc
-    for (let path of event.target.getElementsByTagName('path')) {
+    // Not event.target: a click landing on the icon rather than the button's
+    // padding targets the <svg> or the <path> itself, and neither of those
+    // contains a <path>, so the button silently stayed uncoloured.
+    for (let path of newButton.getElementsByTagName('path')) {
       path.setAttribute('fill', '#1c97cc');
     }
   };
